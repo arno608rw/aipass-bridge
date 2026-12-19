@@ -60,9 +60,18 @@ const bridgeUrl = async () => {
   }
 };
 
+async function bridgeFetch(path, options) {
+  const url = await bridgeUrl();
+  const { bridgeAuth } = await chrome.storage.session.get('bridgeAuth');
+  if (bridgeAuth?.url === url && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url)) {
+    options.headers.authorization = 'Bearer ' + bridgeAuth.key;
+  }
+  return fetch(url + path, { ...options, redirect: 'error' });
+}
+
 async function post(path, body) {
   try {
-    const res = await fetch(`${await bridgeUrl()}${path}`, {
+    const res = await bridgeFetch(path, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
@@ -163,7 +172,7 @@ async function connect() {
   ensureOffscreenDocument();
 
   try {
-    const res = await fetch(`${await bridgeUrl()}/ext/events`, {
+    const res = await bridgeFetch('/ext/events', {
       headers: { accept: 'text/event-stream' },
       signal,
     });

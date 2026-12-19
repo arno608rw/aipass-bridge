@@ -15,6 +15,7 @@ const bridge = await startBridge({
 let ext;
 try {
   ext = await new FakeExtension(bridge.base, {
+    extensionKey: apiKey,
     onChat: async (job, e) => {
       if (job.text.includes('Fix add.mjs')) {
         const transcript = JSON.parse(job.text.split('\n').at(-1));

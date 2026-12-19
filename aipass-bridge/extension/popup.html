@@ -333,6 +333,8 @@
   <div class="details-body">
     <div class="lbl">Bridge URL</div>
     <input type="text" id="url" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:8787">
+    <label for="bridgeKey">Custom extension key (session only, blank clears)</label>
+    <input type="password" id="bridgeKey" autocomplete="off">
     <div class="row" style="margin-top:8px">
       <button id="save">Save &amp; reconnect</button>
       <button id="refresh">Refresh models</button>
@@ -341,7 +343,7 @@
 </details>
 
 <footer>
-  <span id="foot">local only · no credentials stored</span>
+  <span id="foot">local only · session key cleared on browser exit</span>
   <span class="spacer"></span>
   <a href="https://github.com/niawjunior/aipass-bridge" target="_blank" rel="noreferrer">Docs</a>
 </footer>

@@ -49,6 +49,12 @@ export async function startBridge(env = {}) {
     port,
     log,
     logText: () => log.join(''),
+    shutdown() {
+      return new Promise(resolve => {
+        child.once('exit', resolve);
+        child.kill('SIGTERM');
+      });
+    },
     stop() { child.kill('SIGKILL'); },
   };
 }
@@ -213,8 +219,9 @@ const DEFAULT_CONVERSATIONS = [
 // Stands in for the extension. `onChat` receives the job plus an emitter and
 // decides what the upstream would have streamed back.
 export class FakeExtension {
-  constructor(base, { onChat, models = DEFAULT_MODELS, conversations = DEFAULT_CONVERSATIONS, quota = quotaFixture(), assistants = [], videoOptions = DEFAULT_VIDEO_OPTIONS } = {}) {
+  constructor(base, { extensionKey, onChat, models = DEFAULT_MODELS, conversations = DEFAULT_CONVERSATIONS, quota = quotaFixture(), assistants = [], videoOptions = DEFAULT_VIDEO_OPTIONS } = {}) {
     this.base = base;
+    this.auth = extensionKey ? { authorization: 'Bearer ' + extensionKey } : {};
     this.quota = quota;
     this.onChat = onChat ?? (async (_job, e) => { await e.text('ok'); await e.done(); });
     this.models = models;
@@ -230,7 +237,7 @@ export class FakeExtension {
 
   post(p, body) {
     return fetch(`${this.base}${p}`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      method: 'POST', headers: { ...this.auth, 'content-type': 'application/json' }, body: JSON.stringify(body),
     }).catch(() => {});
   }
 
@@ -245,7 +252,7 @@ export class FakeExtension {
   async connect() {
     const before = await this.count();
     this.controller = new AbortController();
-    const res = await fetch(`${this.base}/ext/events`, { signal: this.controller.signal });
+    const res = await fetch(`${this.base}/ext/events`, { headers: this.auth, signal: this.controller.signal });
     this.reading = this.#read(res.body.getReader());
     await waitFor(async () => (await this.count()) > before);
     return this;

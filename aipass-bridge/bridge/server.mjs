@@ -15,7 +15,8 @@ const PORT = Number(process.env.AIPASS_PORT ?? 8787);
 const HOST = process.env.AIPASS_HOST ?? '127.0.0.1';
 const CUSTOM = process.env.AIPASS_CUSTOM_MODE === '1';
 const API_KEY = process.env.AIPASS_API_KEY ?? '';
-if (CUSTOM && (!/^\S+$/.test(API_KEY) || !['127.0.0.1','::1'].includes(HOST))) throw new Error('Custom mode requires AIPASS_API_KEY and loopback');
+const EXT_KEY = process.env.AIPASS_EXTENSION_KEY ?? API_KEY;
+if (CUSTOM && (!/^[!-~]+$/.test(API_KEY) || !/^[!-~]+$/.test(EXT_KEY) || !['127.0.0.1','::1'].includes(HOST))) throw new Error('Custom mode requires AIPASS_API_KEY and loopback');
 let customBusy = false;
 let draining = false;
 let retryAfter = 0;
@@ -1384,7 +1385,6 @@ const server = http.createServer(async (req, res) => {
       const ready = !draining && extClients.size === 1 && Date.now() >= retryAfter;
       return json(res, ready ? 200 : 503, { ready });
     }
-    if (path === '/ext/events' && (draining || extClients.size)) return oaiError(res, 409, 'extension already attached');
   }
   if (req.method === 'OPTIONS') {
     // Without an explicit AIPASS_CORS_ORIGIN this preflight carries no
@@ -1403,10 +1403,12 @@ const server = http.createServer(async (req, res) => {
       if (path === '/health' || path === '/status') {
         return json(res, 200, { ok: true, extensions: extClients.size, activeJobs: jobs.size });
       }
-      if (!transport && !authorized(req.headers.authorization, API_KEY)) {
+      if (!authorized(req.headers.authorization, transport ? EXT_KEY : API_KEY)) {
         return oaiError(res, 401, 'invalid API key', 'authentication_error');
       }
     }
+    if (CUSTOM && path === '/ext/events' && (draining || extClients.size))
+      return oaiError(res, 409, 'extension already attached');
     if (CUSTOM && !path.startsWith('/ext/') && !['/v1/chat/completions','/v1/models'].includes(path))
       return oaiError(res, 404, 'unsupported endpoint');
     if (path === '/v1/chat/completions' && req.method === 'POST') return await (CUSTOM ? customChat(req,res) : chatCompletions(req, res));
@@ -1419,6 +1421,8 @@ const server = http.createServer(async (req, res) => {
 
     if (path === '/v1/models') {
       const all = await listModels({ force: url.searchParams.get('refresh') === '1' });
+      if (CUSTOM && (!extClients.size || !modelCache.models.length))
+        return oaiError(res, 503, 'model discovery unavailable', 'upstream_error');
       // ?kind=image (or a comma-separated set) narrows the list the way the web
       // UI's tabs do.
       const want = (url.searchParams.get('kind') ?? '').split(',').map((k) => k.trim()).filter(Boolean);
@@ -1427,9 +1431,9 @@ const server = http.createServer(async (req, res) => {
         object: 'list',
         data: models.map((m) => ({
           id: m.id, object: 'model', created: 0, owned_by: m.provider ?? 'aipass',
-          name: m.name, free_credit: m.free, thinking: m.thinking,
+          name: m.name, free_credit: m.free, ...(CUSTOM ? {} : { thinking: m.thinking }),
           kind: m.kind, description: m.description, is_default: m.isDefault,
-          ...(optionSurface(m.id) ? { options: optionSurface(m.id) } : {}),
+          ...(!CUSTOM && optionSurface(m.id) ? { options: optionSurface(m.id) } : {}),
         })),
       });
     }

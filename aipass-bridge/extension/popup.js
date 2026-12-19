@@ -251,6 +251,10 @@ $('model').addEventListener('change', async () => {
 $('save').addEventListener('click', async () => {
   const url = $('url').value.trim().replace(/\/+$/, '');
   if (!/^https?:\/\/.+/i.test(url)) return toast('Enter a full http:// URL');
+  const key = $('bridgeKey').value;
+  if (key && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url)) return toast('Key requires a loopback URL');
+  await chrome.storage.session.set({ bridgeAuth: key ? { url, key } : null });
+  $('bridgeKey').value = '';
   await chrome.storage.local.set({ bridgeUrl: url });
   await chrome.runtime.sendMessage({ type: 'reconnect' }).catch(() => {});
   bridge = url;

@@ -18,7 +18,10 @@ export function prepareContext(payload) {
   if ('model' in payload && (typeof payload.model !== 'string' || !payload.model.trim()))
     throw Error('invalid model');
   if (payload.n !== undefined && payload.n !== 1) throw Error('only n=1 is supported');
-  if (payload.stream_options?.include_usage !== undefined && typeof payload.stream_options.include_usage !== 'boolean')
+  if (
+    payload.stream_options?.include_usage !== undefined &&
+    typeof payload.stream_options.include_usage !== 'boolean'
+  )
     throw Error('invalid include_usage');
   const seen = new Set();
   const pending = new Set();
@@ -43,7 +46,11 @@ export function prepareContext(payload) {
         )
           throw Error('invalid tool history');
         let args;
-        try { args = JSON.parse(call.function.arguments); } catch { throw Error('invalid tool arguments'); }
+        try {
+          args = JSON.parse(call.function.arguments);
+        } catch {
+          throw Error('invalid tool arguments');
+        }
         if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('invalid tool arguments');
         seen.add(call.id);
         pending.add(call.id);
@@ -88,14 +95,21 @@ export function prepareContext(payload) {
   if (enabled) {
     if (tools.length > 128) throw Error('too many tools');
     const Ajv = require('ajv');
-    const ajv = new Ajv({ strictSchema: true, strictTypes: false, ownProperties: true, logger: false, addUsedSchema: false });
+    const ajv = new Ajv({
+      strictSchema: true,
+      strictTypes: false,
+      ownProperties: true,
+      logger: false,
+      addUsedSchema: false,
+    });
     for (const { function: fn } of tools) {
       try {
         const schema = fn.parameters === undefined ? { type: 'object' } : fn.parameters;
-        if (!schema || typeof schema !== 'object' || Array.isArray(schema) || schema.$async)
-          throw Error();
+        if (!schema || typeof schema !== 'object' || Array.isArray(schema) || schema.$async) throw Error();
         validators.set(fn.name, ajv.compile(schema));
-      } catch { throw Error('invalid or unsupported function schema'); }
+      } catch {
+        throw Error('invalid or unsupported function schema');
+      }
     }
   }
   const text =
@@ -147,12 +161,15 @@ export function decodeToolReply(raw, context) {
         (context.forced && context.forced !== c.name)
       )
         throw Error('model requested unknown or disallowed function');
-      if (Object.keys(c).some(key => !['name', 'arguments'].includes(key))) throw Error('unexpected tool fields');
+      if (Object.keys(c).some((key) => !['name', 'arguments'].includes(key)))
+        throw Error('unexpected tool fields');
       if (!c.arguments || typeof c.arguments !== 'object' || Array.isArray(c.arguments))
         throw Error('function arguments must be an object');
       try {
         if (!context.validators.get(c.name)(c.arguments)) throw Error();
-      } catch { throw Error('function arguments failed schema validation'); }
+      } catch {
+        throw Error('function arguments failed schema validation');
+      }
       return {
         id: 'call_' + randomUUID().replaceAll('-', ''),
         type: 'function',
