@@ -17,6 +17,38 @@ const CUSTOM = process.env.AIPASS_CUSTOM_MODE === '1';
 const API_KEY = process.env.AIPASS_API_KEY ?? '';
 if (CUSTOM && (!/^\S+$/.test(API_KEY) || !['127.0.0.1','::1'].includes(HOST))) throw new Error('Custom mode requires AIPASS_API_KEY and loopback');
 let customBusy = false;
+let draining = false;
+let retryAfter = 0;
+const waiting = [];
+const requestKeys = new Map();
+
+function advanceQueue() {
+  customBusy = false;
+  waiting.shift()?.(true);
+}
+
+function acquire(res) {
+  if (!customBusy) return customBusy = true;
+  if (waiting.length >= 4) return false;
+  return new Promise(resolve => {
+    const cancel = () => finish(false);
+    const timer = setTimeout(cancel, 5000);
+    function finish(granted) {
+      clearTimeout(timer);
+      res.off('close', cancel);
+      if (granted) customBusy = true;
+      else waiting.splice(waiting.indexOf(finish), 1);
+      resolve(granted);
+    }
+    waiting.push(finish);
+    res.once('close', cancel);
+  });
+}
+
+function limited(res) {
+  res.setHeader('Retry-After', Math.max(1, Math.ceil((retryAfter - Date.now()) / 1000)));
+  return oaiError(res, 429, 'retry later', 'rate_limit_error');
+}
 const MODELS_FALLBACK = (process.env.AIPASS_MODELS ?? 'gemini-3.1-flash-lite,claude-sonnet-5@default')
   .split(',').map((s) => s.trim()).filter(Boolean);
 // Where upstream tool activity (web_search progress, sources) goes:
@@ -59,7 +91,7 @@ const ASSISTANT_FIELD = process.env.AIPASS_ASSISTANT_FIELD ?? 'aiAssistantId';
 // it. Set AIPASS_CORS_ORIGIN only if you deliberately want a browser page to
 // call the bridge. Admin/deployment routes stay off unless AIPASS_ADMIN=1.
 const CORS_ORIGIN = process.env.AIPASS_CORS_ORIGIN ?? '';
-const ADMIN = process.env.AIPASS_ADMIN === '1';
+const ADMIN = !CUSTOM && process.env.AIPASS_ADMIN === '1';
 const ALLOWED_HOSTS = new Set([
   '127.0.0.1', 'localhost', '::1', '[::1]',
   ...(process.env.AIPASS_ALLOWED_HOSTS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
@@ -70,6 +102,7 @@ const ALLOWED_HOSTS = new Set([
 // in the Host header is not.
 function hostAllowed(req) {
   const hostname = String(req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
+  if (CUSTOM) return ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
   return !hostname || ALLOWED_HOSTS.has(hostname);
 }
 
@@ -77,7 +110,7 @@ const corsHeaders = () => (CORS_ORIGIN
   ? { 'access-control-allow-origin': CORS_ORIGIN, 'access-control-allow-private-network': 'true' }
   : {});
 
-const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+const log = (...a) => !CUSTOM && console.log(new Date().toISOString().slice(11, 19), ...a);
 
 /* ------------------------------------------------- react-router turbo-stream */
 
@@ -358,7 +391,10 @@ class Job {
   }
   touch() {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.fail('timed out waiting for the extension'), this.timeoutMs);
+    this.timer = setTimeout(() => {
+      if (CUSTOM && this.client) sendToClient(this.client, 'abort', { jobId: this.id });
+      this.fail('timed out waiting for the extension');
+    }, this.timeoutMs);
   }
   dispatch() {
     const client = pickClient();
@@ -986,9 +1022,34 @@ async function customChat(req, res) {
   const model = String(payload.model ?? defaultModel).replace(/^aipass\//, '');
   if (!model.trim() || kindOf(model) !== 'chat')
     return oaiError(res, 400, 'custom mode supports chat models only');
-  if (customBusy) return oaiError(res, 429, 'bridge busy; retry later', 'rate_limit_error');
   if (res.destroyed) return;
-  customBusy = true;
+  if (draining) return oaiError(res, 503, 'shutting down');
+  if (Date.now() < retryAfter) return limited(res);
+  const key = req.headers['idempotency-key'];
+  if (key !== undefined) {
+    if (!/^[!-~]{1,128}$/.test(key)) return oaiError(res, 400, 'invalid idempotency key');
+    for (const [id, expiry] of requestKeys) if (expiry <= Date.now()) requestKeys.delete(id);
+    if (requestKeys.has(key)) return oaiError(res, 409, 'duplicate request');
+    if (requestKeys.size >= 1024) return limited(res);
+    requestKeys.set(key, Infinity);
+  }
+  if (!await acquire(res)) {
+    requestKeys.delete(key);
+    if (!res.destroyed) return limited(res);
+    return;
+  }
+  // Only retry extension availability. A dispatched request may already be billable.
+  for (const delay of [100, 200, 400]) {
+    if (extClients.size || draining || res.destroyed) break;
+    await new Promise(resolve => setTimeout(resolve, delay));
+  }
+  if (res.destroyed || draining || extClients.size !== 1 || Date.now() < retryAfter) {
+    requestKeys.delete(key);
+    advanceQueue();
+    if (res.destroyed) return;
+    if (Date.now() < retryAfter) return limited(res);
+    return oaiError(res, 503, 'bridge unavailable');
+  }
   let out = '',
     bytes = 0,
     closed = false,
@@ -998,7 +1059,8 @@ async function customChat(req, res) {
     if (!closed) {
       closed = true;
       clearInterval(keepalive);
-      customBusy = false;
+      if (key) requestKeys.set(key, Date.now() + 300000);
+      advanceQueue();
     }
   };
   res.on('close', () => {
@@ -1018,10 +1080,10 @@ async function customChat(req, res) {
         }) +
         '\n\n',
     );
-  const fail = (message) => {
+  const fail = (message, type = 'upstream_error') => {
     if (closed) return;
     if (payload.stream) {
-      res.write('data: ' + JSON.stringify({ error: { message, type: 'upstream_error' } }) + '\n\n');
+      res.write('data: ' + JSON.stringify({ error: { message, type } }) + '\n\n');
       res.end('data: [DONE]\n\n');
     } else oaiError(res, 502, message, 'upstream_error');
     release();
@@ -1090,7 +1152,14 @@ async function customChat(req, res) {
         });
       release();
     },
-    onError: () => fail('upstream chat failed'),
+    onError: message => {
+      if (/\b429\b|rate.limit|too many requests/i.test(message)) {
+        retryAfter = Date.now() + 60000;
+        if (!payload.stream) { limited(res); return release(); }
+        return fail('rate limited', 'rate_limit_error');
+      }
+      fail('upstream chat failed');
+    },
   });
 }
 
@@ -1182,7 +1251,7 @@ async function chatCompletions(req, res) {
       },
       onError: (message) => {
         stopKeepalive();
-        res.write(`data: ${JSON.stringify({ error: { message, type: 'upstream_error' } })}\n\n`);
+        res.write(`data: ${JSON.stringify({ error: { message, type } })}\n\n`);
         res.write('data: [DONE]\n\n');
         res.end();
       },
@@ -1302,6 +1371,21 @@ const server = http.createServer(async (req, res) => {
   }
   const path = url.pathname.replace(/\/+$/, '') || '/';
 
+  const transport = /^\/ext\/(events|chunk|done|error|loader|assistant)$/.test(path);
+  if (CUSTOM) {
+    const origin = req.headers.origin;
+    const extension = transport && /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
+    if (origin && !extension && (transport || origin !== CORS_ORIGIN || !/^https?:\/\//.test(origin)))
+      return oaiError(res, 403, 'unexpected origin');
+    res.once('finish', () => console.log(JSON.stringify({
+      event: 'http', status: res.statusCode, queue: waiting.length, active: jobs.size,
+    })));
+    if (path === '/ready') {
+      const ready = !draining && extClients.size === 1 && Date.now() >= retryAfter;
+      return json(res, ready ? 200 : 503, { ready });
+    }
+    if (path === '/ext/events' && (draining || extClients.size)) return oaiError(res, 409, 'extension already attached');
+  }
   if (req.method === 'OPTIONS') {
     // Without an explicit AIPASS_CORS_ORIGIN this preflight carries no
     // allow-origin, so a browser page cannot call the bridge cross-origin.
@@ -1319,11 +1403,12 @@ const server = http.createServer(async (req, res) => {
       if (path === '/health' || path === '/status') {
         return json(res, 200, { ok: true, extensions: extClients.size, activeJobs: jobs.size });
       }
-      const transport = /^\/ext\/(events|chunk|done|error|loader|assistant)$/.test(path);
       if (!transport && !authorized(req.headers.authorization, API_KEY)) {
         return oaiError(res, 401, 'invalid API key', 'authentication_error');
       }
     }
+    if (CUSTOM && !path.startsWith('/ext/') && !['/v1/chat/completions','/v1/models'].includes(path))
+      return oaiError(res, 404, 'unsupported endpoint');
     if (path === '/v1/chat/completions' && req.method === 'POST') return await (CUSTOM ? customChat(req,res) : chatCompletions(req, res));
 
     if (path === '/quota' || path === '/credits') {
@@ -1582,11 +1667,27 @@ const server = http.createServer(async (req, res) => {
     return oaiError(res, 404, `no route for ${req.method} ${path}`, 'not_found');
   } catch (err) {
     log('unhandled', err);
-    if (!res.headersSent) oaiError(res, 500, String(err?.message ?? err), 'server_error');
+    if (!res.headersSent) oaiError(res, 500, CUSTOM ? 'internal error' : String(err?.message ?? err), 'server_error');
     else res.end();
   }
 });
 
+if (CUSTOM) {
+  function shutdown() {
+    if (draining) return;
+    draining = true;
+    // Extension callbacks still need HTTP until the active turn settles.
+    const timer = setInterval(() => {
+      if (customBusy) return;
+      clearInterval(timer);
+      server.close(() => process.exit(0));
+      for (const client of extClients) client.res.end();
+    }, 50);
+    setTimeout(() => process.exit(1), 15000).unref();
+  }
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
 server.listen(PORT, HOST, () => {
   log(`aipass bridge on http://${HOST}:${PORT}`);
   log(`  default model : ${defaultModel}`);

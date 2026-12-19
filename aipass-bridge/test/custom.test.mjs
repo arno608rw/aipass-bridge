@@ -89,15 +89,19 @@ test('G4 buffers split tool JSON and emits indexed OpenAI deltas', async (t) => 
   assert.equal(frames[1].delta.tool_calls[0].function.arguments, '{}');
   assert.equal(frames[2].finish_reason, 'tool_calls');
 });
-test('G9 rejects concurrent requests and frees the slot after cancellation', async (t) => {
+test('G9 queues concurrent requests and frees the slot after cancellation', async (t) => {
   const ext = await connect(t, async () => {});
   const controller = new AbortController();
   const response = await post({ stream: true }, controller.signal);
   await waitFor(() => ext.chats.length === 1);
-  assert.equal((await post()).status, 429);
+  const queued = post({messages:[{role:'user',content:'other'}]});
+  await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(ext.chats.length,1);
+  ext.onChat = async (_, e) => { await e.text('other'); await e.done(); };
   controller.abort();
   await response.body.cancel().catch(() => {});
-  await waitFor(async () => (await fetch(bridge.base + '/status').then((r) => r.json())).activeJobs === 0);
+  assert.equal((await (await queued).json()).choices[0].message.content,'other');
+  assert.ok(!ext.chats[1].text.includes('hello'));
   ext.onChat = async (_, e) => {
     await e.text('ok');
     await e.done();
@@ -126,4 +130,29 @@ test('G2 identifies estimated usage in JSON and the final SSE usage frame',async
   const frame=JSON.parse(data.trim().split('\n\n').at(-2).slice(6));
   assert.deepEqual(frame.choices,[]);
   assert.deepEqual(frame.usage,usage);
+});
+
+test('G9 checks browser origins, transport, readiness and duplicate keys',async t=>{
+  assert.equal((await fetch(bridge.base+'/ready')).status,503);
+  const ext=await connect(t);
+  assert.equal((await fetch(bridge.base+'/ready')).status,200);
+  for(const route of ['/ext/events','/v1/models']){
+    assert.equal((await fetch(bridge.base+route,{headers:{...headers,origin:'https://invalid.example'}})).status,403);
+  }
+  const send=()=>fetch(bridge.base+'/v1/chat/completions',{
+    method:'POST',headers:{...headers,'idempotency-key':'test-id'},
+    body:JSON.stringify({messages:[{role:'user',content:'test'}]})
+  });
+  assert.equal((await send()).status,200);
+  assert.equal((await send()).status,409);
+  assert.equal(ext.chats.length,1);
+});
+test('G10 no retry after 429 and cooldown advertised',async t=>{
+  const ext=await connect(t,async(_,e)=>e.error('HTTP 429'));
+  for(let i=0;i<2;i++){
+    const res=await post();
+    assert.equal(res.status,429);
+    assert.ok(Number(res.headers.get('retry-after'))>0);
+  }
+  assert.equal(ext.chats.length,1);
 });
