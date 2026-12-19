@@ -29,7 +29,10 @@ function advanceQueue() {
 }
 
 function acquire(res) {
-  if (!customBusy) return customBusy = true;
+  if (!customBusy) {
+    customBusy = true;
+    return true;
+  }
   if (waiting.length >= 4) return false;
   return new Promise(resolve => {
     const cancel = () => finish(false);
@@ -1409,7 +1412,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (CUSTOM && path === '/ext/events' && (draining || extClients.size))
       return oaiError(res, 409, 'extension already attached');
-    if (CUSTOM && !path.startsWith('/ext/') && !['/v1/chat/completions','/v1/models'].includes(path))
+    if (CUSTOM && path === '/v1/models' && req.method !== 'GET') return oaiError(res, 405, 'GET required');
+    if (CUSTOM && !transport && !['/v1/chat/completions','/v1/models'].includes(path))
       return oaiError(res, 404, 'unsupported endpoint');
     if (path === '/v1/chat/completions' && req.method === 'POST') return await (CUSTOM ? customChat(req,res) : chatCompletions(req, res));
 

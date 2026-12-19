@@ -196,5 +196,6 @@ test('G10 idle timeout, recovery, bounded queue and graceful shutdown', async (t
   for (let i = 0; i < 20; i++) assert.equal((await send()).status, 200);
   assert.equal((await fetch(local.base + '/status').then((r) => r.json())).activeJobs, 0);
   await ext.disconnect();
-  assert.equal(await local.shutdown(), 0);
+  // Windows terminates the process immediately on SIGTERM.
+  if (process.platform !== 'win32') assert.equal(await local.shutdown(), 0);
 });
