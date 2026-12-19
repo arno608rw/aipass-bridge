@@ -17,6 +17,8 @@ The installed OpenCodex package's bundled Bun ran `scripts/test-opencodex.mjs`. 
 | G7 OpenCodex | Installed adapter and provider schema | Live provider and full client turn |
 | G8 Coding task | Real temporary add.mjs read, failing node test, restricted expression edit, passing rerun and cleanup | Live agent must choose the actions |
 | G9 Authentication and isolation | Separate keys, origin rejection, temporary sessions, pinned chat ignored, queued cancellation | Chrome pairing and live leakage checks |
-| G10 Stability | Full local tests, timeout, queue overflow, 429 cooldown, duplicate key, 20 consecutive requests, SIGTERM | Remote matrix and live stability |
+| G10 Stability | Full local tests, timeout, queue overflow, 429 cooldown, duplicate key, 20 consecutive requests, SIGTERM | Live stability |
+
+[GitHub Actions run 50497207506](https://github.com/arno608rw/aipass-bridge/actions/runs/50497207506) passed all seven jobs on af8af0d. Ubuntu and Windows each ran Node 20, 22 and 24. The deployment script syntax job also passed. GitHub issued an action runtime deprecation warning for checkout and setup-node v4.
 
 Live evidence is absent. A local bridge on port 8787 saw zero attached extensions after 35 seconds before transport hardening. No live model was selected. No accuracy percentage is available. The live runner in the [setup guide](OPENCODEX_INTEGRATION.md) covers a subset of acceptance. Also verify the full OpenCodex client, concurrent agents with different synthetic canaries and sustained operation within the account's limits. Do not release until all gates are evidenced.
