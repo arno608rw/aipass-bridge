@@ -4,6 +4,11 @@ import example from '../docs/provider.example.json' with { type: 'json' };
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { startBridge, FakeExtension } from '../aipass-bridge/test/harness.mjs';
+// Never pass production bridge settings to simulated clients or servers.
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith('AIPASS_')) delete process.env[key];
+}
+
 const src = resolve(process.argv[2], 'src');
 const { createOpenAIChatAdapter } = await import(src + '/adapters/openai-chat.ts');
 const { createTranslatorBudget } = await import(src + '/lib/translator-budget.ts');

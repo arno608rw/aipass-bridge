@@ -7,3 +7,4 @@
 - Transport hardening. Extension authentication is mandatory in custom mode. Chrome session storage is bound to the saved loopback URL. Live discovery excludes fallback models. Focused suite 15/15 including queue saturation, timeout recovery, 20 sequential turns and SIGTERM.
 - Regression correction. Restored legacy SSE error type after full suite exposed a stalled stream. Rerun 163/163 passed. Installed providerConfigSchema accepted docs/provider.example.json and adapter sandbox passed.
 - CI milestone. Install locked production dependencies for custom tests, include Node 24, and keep POSIX signal assertions specific to POSIX. Local full rerun 163/163 and adapter smoke succeeded. Remote matrix unverified.
+- Test isolation. Mock entry points remove inherited AIPASS_ settings. Repeated 163/163 with custom mode set in the parent shell.

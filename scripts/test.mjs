@@ -21,6 +21,11 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Never pass production bridge settings to simulated clients or servers.
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith('AIPASS_')) delete process.env[key];
+}
+
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const testDir = path.join(repoRoot, 'aipass-bridge', 'test');
 
