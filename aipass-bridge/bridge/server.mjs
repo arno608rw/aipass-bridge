@@ -1067,16 +1067,25 @@ async function customChat(req, res) {
       } catch (err) {
         return fail(err.message);
       }
+      // Upstream text deltas carry no tokenizer counts.
+      const prompt = Math.ceil(Buffer.byteLength(context.text) / 4);
+      const completion = Math.ceil(bytes / 4);
+      const usage = { prompt_tokens: prompt, completion_tokens: completion,
+        total_tokens: prompt + completion, estimated: true };
       const finish = message.tool_calls ? 'tool_calls' : reason === 'length' ? 'length' : 'stop';
       if (payload.stream) {
         if (message.tool_calls) emit({ tool_calls: message.tool_calls.map((c, index) => ({ ...c, index })) });
         else if (context.tools.length) emit({ content: message.content });
         emit({}, finish);
+        if (payload.stream_options?.include_usage) {
+          res.write('data: ' + JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [], usage }) + '\n\n');
+        }
         res.end('data: [DONE]\n\n');
       } else
         json(res, 200, {
           ...base,
           object: 'chat.completion',
+          usage,
           choices: [{ index: 0, message: { role: 'assistant', ...message }, finish_reason: finish }],
         });
       release();

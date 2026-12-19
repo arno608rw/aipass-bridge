@@ -26,7 +26,7 @@ async function connect(t, onChat) {
   t.after(() => ext.disconnect());
   return ext;
 }
-test('G5 requires authorization and limits status data', async () => {
+test('G9 requires authorization and limits status data', async () => {
   for (const path of ['/v1/models', '/ext/reload', '/config', '/v1/chat/completions']) {
     const res = await fetch(bridge.base + path, {
       method: 'POST',
@@ -38,7 +38,7 @@ test('G5 requires authorization and limits status data', async () => {
   assert.equal((await post({ stream: 'false' })).status, 400);
   assert.ok(!bridge.logText().includes(key));
 });
-test('G6 isolates requests even with a pinned conversation', async (t) => {
+test('G9 isolates requests even with a pinned conversation', async (t) => {
   const ext = await connect(t);
   for (const content of ['private-first', 'second']) {
     const body = await (await post({ messages: [{ role: 'user', content }] })).json();
@@ -50,7 +50,7 @@ test('G6 isolates requests even with a pinned conversation', async (t) => {
   assert.ok(ext.chats.every((j) => j.temporary && j.conversationId !== 'pinned'));
   assert.ok(!ext.chats[1].text.includes('private-first'));
 });
-test('G7 sends live SSE before completion and closes once', async (t) => {
+test('G2 sends live SSE before completion and closes once', async (t) => {
   let finish;
   await connect(t, async (_, e) => {
     finish = e.done;
@@ -72,7 +72,7 @@ test('G7 sends live SSE before completion and closes once', async (t) => {
   assert.match(data, /"finish_reason":"stop"/);
   assert.equal(data.split('[DONE]').length, 2);
 });
-test('G8 buffers split tool JSON and emits indexed OpenAI deltas', async (t) => {
+test('G4 buffers split tool JSON and emits indexed OpenAI deltas', async (t) => {
   await connect(t, async (_, e) => {
     await e.text('{"tool_calls":[');
     await e.text('{"name":"lookup","arguments":{}}]}');
@@ -104,7 +104,7 @@ test('G9 rejects concurrent requests and frees the slot after cancellation', asy
   };
   assert.equal((await post()).status, 200);
 });
-test('G10 returns model list and redacts upstream errors', async (t) => {
+test('G1 returns model list and redacts upstream errors', async (t) => {
   await connect(t, async (_, e) => e.error('sensitive diagnostic'));
   const models = await fetch(bridge.base + '/v1/models', { headers }).then((r) => r.json());
   assert.ok(models.data.length);
@@ -115,4 +115,15 @@ test('G10 returns model list and redacts upstream errors', async (t) => {
   assert.match(stream, /upstream_error/);
   assert.doesNotMatch(stream, /sensitive/);
   assert.ok(stream.endsWith('data: [DONE]\n\n'));
+});
+
+test('G2 identifies estimated usage in JSON and the final SSE usage frame',async t=>{
+  await connect(t);
+  const {usage}=await (await post()).json();
+  assert.equal(usage.estimated,true);
+  assert.equal(usage.total_tokens,usage.prompt_tokens+usage.completion_tokens);
+  const data=await (await post({stream:true,stream_options:{include_usage:true}})).text();
+  const frame=JSON.parse(data.trim().split('\n\n').at(-2).slice(6));
+  assert.deepEqual(frame.choices,[]);
+  assert.deepEqual(frame.usage,usage);
 });
