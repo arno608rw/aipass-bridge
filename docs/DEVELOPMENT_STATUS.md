@@ -5,3 +5,4 @@
 - Reliability milestone. 14/14 focused tests passed. Queue, cancellation, readiness, cooldown, origin checks, duplicate control and graceful draining added. Live probe on 8787 saw zero extensions after 35 seconds.
 - Integration milestone. OpenCodex 2.100.28 adapter passed four synthetic cases plus read, failing test, edit and passing test in a disposable sandbox. Model decisions were scripted. Live runner is separate.
 - Transport hardening. Extension authentication is mandatory in custom mode. Chrome session storage is bound to the saved loopback URL. Live discovery excludes fallback models. Focused suite 15/15 including queue saturation, timeout recovery, 20 sequential turns and SIGTERM.
+- Regression correction. Restored legacy SSE error type after full suite exposed a stalled stream. Rerun 163/163 passed. Installed providerConfigSchema accepted docs/provider.example.json and adapter sandbox passed.

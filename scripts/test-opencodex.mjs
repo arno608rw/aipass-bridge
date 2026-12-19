@@ -1,5 +1,6 @@
 // Run with Bun and the path to an installed OpenCodex package. No saved provider config.
 import { codingTask } from './agent-sandbox.mjs';
+import example from '../docs/provider.example.json' with { type: 'json' };
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { startBridge, FakeExtension } from '../aipass-bridge/test/harness.mjs';
@@ -35,12 +36,11 @@ try {
       await e.done();
     },
   }).connect();
+  const { providerConfigSchema } = await import(src + '/config/schema/leaf-validators.ts');
+  const config = providerConfigSchema.parse(example.providers['aipass-custom']);
+  assert.equal(config.baseUrl,'http://127.0.0.1:8787/v1');
   const adapter = createOpenAIChatAdapter({
-    id: 'local-test',
-    adapter: 'openai-chat',
-    baseUrl: bridge.base + '/v1',
-    authMode: 'key',
-    apiKey,
+    ...config, baseUrl: bridge.base + '/v1', apiKey, models:['demo']
   });
   for (const stream of [false, true])
     for (const useTool of [false, true]) {

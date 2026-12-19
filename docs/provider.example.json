@@ -1,0 +1,11 @@
+{
+  "providers": {
+    "aipass-custom": {
+      "adapter": "openai-chat",
+      "baseUrl": "http://127.0.0.1:8787/v1",
+      "authMode": "key",
+      "apiKey": "<LOCAL_BRIDGE_API_KEY>",
+      "models": ["<DISCOVERED_CHAT_MODEL_ID>"]
+    }
+  }
+}

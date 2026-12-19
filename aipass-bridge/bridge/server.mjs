@@ -1252,7 +1252,7 @@ async function chatCompletions(req, res) {
       },
       onError: (message) => {
         stopKeepalive();
-        res.write(`data: ${JSON.stringify({ error: { message, type } })}\n\n`);
+        res.write(`data: ${JSON.stringify({ error: { message, type: 'upstream_error' } })}\n\n`);
         res.write('data: [DONE]\n\n');
         res.end();
       },
