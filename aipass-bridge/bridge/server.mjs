@@ -9,9 +9,14 @@
 // for the web UI, so there is nothing to reconstruct on this side.
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { authorized, prepareContext, decodeToolReply } from './custom-context.mjs';
 
 const PORT = Number(process.env.AIPASS_PORT ?? 8787);
 const HOST = process.env.AIPASS_HOST ?? '127.0.0.1';
+const CUSTOM = process.env.AIPASS_CUSTOM_MODE === '1';
+const API_KEY = process.env.AIPASS_API_KEY ?? '';
+if (CUSTOM && (!/^\S+$/.test(API_KEY) || !['127.0.0.1','::1'].includes(HOST))) throw new Error('Custom mode requires AIPASS_API_KEY and loopback');
+let customBusy = false;
 const MODELS_FALLBACK = (process.env.AIPASS_MODELS ?? 'gemini-3.1-flash-lite,claude-sonnet-5@default')
   .split(',').map((s) => s.trim()).filter(Boolean);
 // Where upstream tool activity (web_search progress, sources) goes:
@@ -523,7 +528,7 @@ function findValue(node, key) {
 // mints a conversation that never appears in the account's history and expires
 // on its own — which is what an agent run wants: nothing to clean up, nothing
 // to rotate past, and no earlier conversation to inherit.
-async function createConversation({ modelId = defaultModel, message = 'Hello', assistant, temporary = false } = {}) {
+async function createConversation({ modelId = defaultModel, message = 'Hello', assistant, temporary = false, cache = true, onCreate } = {}) {
   const requestId = randomUUID();
   const raw = await new Promise((resolve, reject) => {
     const job = new Job({
@@ -532,6 +537,7 @@ async function createConversation({ modelId = defaultModel, message = 'Hello', a
       timeoutMs: 30_000,
       onDelta: () => {}, onDone: resolve, onError: (m) => reject(new Error(m)),
     });
+    onCreate?.(job);
     job.dispatch();
   });
   const decoded = decodeTurboStream(raw);
@@ -539,10 +545,12 @@ async function createConversation({ modelId = defaultModel, message = 'Hello', a
   // answers with the conversation object, whose id lives under `id`.
   const id = findValue(decoded, 'conversationId') ?? findValue(decoded, 'id');
   if (!id) throw new Error(`could not read a conversation id from the response: ${raw.slice(0, 200)}`);
-  conversationCache = id;
-  conversationIsTemporary = Boolean(temporary);
-  conversationIndex = 0;
-  conversationList = [];
+  if (cache) {
+    conversationCache = id;
+    conversationIsTemporary = Boolean(temporary);
+    conversationIndex = 0;
+    conversationList = [];
+  }
   log(`created ${temporary ? 'temporary ' : ''}conversation ${id}`);
   return id;
 }
@@ -565,7 +573,7 @@ async function resolveConversation() {
 
 // A 404 means the conversation was deleted; a 409 means the server still
 // believes a generation is running there. Neither recovers on its own.
-function startChat({ modelId, text, parts, aspectRatio: ratio, thinkingLevel, video, imageStyleId, outputTone, outputFormat, onDelta, onDone, onError }) {
+function startChat({ modelId, text, parts, aspectRatio: ratio, thinkingLevel, video, imageStyleId, outputTone, outputFormat, isolated = false, onDelta, onDone, onError }) {
   // A video model does not go through /actions/send-message at all — it is a
   // job submitted to /actions/video-generation and then polled. Same Job
   // machinery, different kind, so retries and aborts behave the same way.
@@ -573,18 +581,27 @@ function startChat({ modelId, text, parts, aspectRatio: ratio, thinkingLevel, vi
   let attempts = 0;
   let delivered = 0;
   let current = null;
+  let aborted = false;
 
   const attempt = async () => {
     attempts++;
     let conversationId;
-    try { conversationId = await resolveConversation(); }
-    catch (err) { return onError(err.message); }
+    try {
+      conversationId = isolated
+        ? await createConversation({
+            modelId, temporary: true, assistant: '', cache: false,
+            onCreate: job => { current = job; },
+          })
+        : await resolveConversation();
+    }
+    catch (err) { if (!aborted) return onError(err.message); }
+    if (aborted) return;
 
     current = new Job({
       kind: isVideo ? 'video' : 'chat',
       modelId, text, parts, conversationId, aspectRatio: ratio, thinkingLevel,
       imageStyleId, outputTone, outputFormat,
-      temporary: conversationIsTemporary,
+      temporary: isolated || conversationIsTemporary,
       // No aspect-ratio fallback here: videoOptionsFor already read the request
       // and dropped a ratio this provider is not served. Re-adding the raw value
       // would put back exactly what validation just removed.
@@ -594,7 +611,7 @@ function startChat({ modelId, text, parts, aspectRatio: ratio, thinkingLevel, vi
       onDone,
       onError: (message) => {
         const rejected = /conversation not found|returned 404|returned 409/i.test(message);
-        if (rejected && attempts <= 3 && delivered === 0 && !PINNED_CONVERSATION) {
+        if (rejected && attempts <= 3 && delivered === 0 && !PINNED_CONVERSATION && !isolated) {
           log(`conversation ${conversationId} rejected, trying the next one`);
           conversationIndex++;
           conversationCache = null;
@@ -608,7 +625,7 @@ function startChat({ modelId, text, parts, aspectRatio: ratio, thinkingLevel, vi
   };
 
   attempt();
-  return { abort: () => current?.abort() };
+  return { abort: () => { aborted = true; current?.abort(); } };
 }
 
 // True for loopback, link-local and RFC1918 addresses. The URL parser has
@@ -840,7 +857,7 @@ function readBody(req, limit = MAX_BODY) {
     const parts = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > limit) { reject(new Error('body too large')); req.destroy(); return; }
+      if (size > limit) { reject(new Error('body too large')); if (!CUSTOM) req.destroy(); return; }
       parts.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(parts).toString('utf8')));
@@ -950,6 +967,122 @@ function mediaMarkdown(kind, target, filename) {
   const ext = (target.match(/^data:([^;,]+)/)?.[1]?.split('/')[1]
     ?? target.split('?')[0].match(/\.([a-z0-9]{2,4})$/i)?.[1] ?? '').replace(/[^a-z0-9]/gi, '');
   return `\n[${ext ? `${name}.${ext}` : name}](${target})\n`;
+}
+
+// Strict stateless OpenAI chat surface: caller owns complete history.
+async function customChat(req, res) {
+  let payload, context;
+  try {
+    const raw = await readBody(req, 512 * 1024);
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      return oaiError(res, 400, 'invalid JSON');
+    }
+    context = prepareContext(payload);
+  } catch (err) {
+    return oaiError(res, 400, err.message);
+  }
+  const model = String(payload.model ?? defaultModel).replace(/^aipass\//, '');
+  if (!model.trim() || kindOf(model) !== 'chat')
+    return oaiError(res, 400, 'custom mode supports chat models only');
+  if (customBusy) return oaiError(res, 429, 'bridge busy; retry later', 'rate_limit_error');
+  if (res.destroyed) return;
+  customBusy = true;
+  let out = '',
+    bytes = 0,
+    closed = false,
+    job,
+    keepalive;
+  const release = () => {
+    if (!closed) {
+      closed = true;
+      clearInterval(keepalive);
+      customBusy = false;
+    }
+  };
+  res.on('close', () => {
+    job?.abort();
+    release();
+  });
+  const id = 'chatcmpl-' + randomUUID(),
+    created = Math.floor(Date.now() / 1000);
+  const base = { id, created, model };
+  const emit = (delta, finish_reason = null) =>
+    res.write(
+      'data: ' +
+        JSON.stringify({
+          ...base,
+          object: 'chat.completion.chunk',
+          choices: [{ index: 0, delta, finish_reason }],
+        }) +
+        '\n\n',
+    );
+  const fail = (message) => {
+    if (closed) return;
+    if (payload.stream) {
+      res.write('data: ' + JSON.stringify({ error: { message, type: 'upstream_error' } }) + '\n\n');
+      res.end('data: [DONE]\n\n');
+    } else oaiError(res, 502, message, 'upstream_error');
+    release();
+  };
+  if (payload.stream) {
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      'x-accel-buffering': 'no',
+    });
+    emit({ role: 'assistant', content: '' });
+    keepalive = setInterval(() => {
+      if (!closed) res.write(': keepalive\n\n');
+    }, KEEPALIVE_MS);
+    keepalive.unref?.();
+  }
+  job = startChat({
+    modelId: model,
+    text: context.text,
+    parts: [{ type: 'text', text: context.text }],
+    isolated: true,
+    onDelta: (p) => {
+      if (closed || p?.kind !== 'text') return;
+      if (typeof p.text !== 'string') {
+        job?.abort();
+        return fail('invalid text delta');
+      }
+      bytes += Buffer.byteLength(p.text);
+      if (bytes > 1024 * 1024) {
+        job?.abort();
+        return fail('response size limit exceeded');
+      }
+      if (payload.stream && !context.tools.length) emit({ content: p.text });
+      else out += p.text;
+    },
+    onDone: (reason) => {
+      if (closed) return;
+      if (!bytes) return fail('empty chat response');
+      if (reason === 'length' && context.tools.length) return fail('truncated tool reply');
+      let message;
+      try {
+        message = decodeToolReply(out, context);
+      } catch (err) {
+        return fail(err.message);
+      }
+      const finish = message.tool_calls ? 'tool_calls' : reason === 'length' ? 'length' : 'stop';
+      if (payload.stream) {
+        if (message.tool_calls) emit({ tool_calls: message.tool_calls.map((c, index) => ({ ...c, index })) });
+        else if (context.tools.length) emit({ content: message.content });
+        emit({}, finish);
+        res.end('data: [DONE]\n\n');
+      } else
+        json(res, 200, {
+          ...base,
+          object: 'chat.completion',
+          choices: [{ index: 0, message: { role: 'assistant', ...message }, finish_reason: finish }],
+        });
+      release();
+    },
+    onError: () => fail('upstream chat failed'),
+  });
 }
 
 async function chatCompletions(req, res) {
@@ -1173,7 +1306,16 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    if (path === '/v1/chat/completions' && req.method === 'POST') return await chatCompletions(req, res);
+    if (CUSTOM) {
+      if (path === '/health' || path === '/status') {
+        return json(res, 200, { ok: true, extensions: extClients.size, activeJobs: jobs.size });
+      }
+      const transport = /^\/ext\/(events|chunk|done|error|loader|assistant)$/.test(path);
+      if (!transport && !authorized(req.headers.authorization, API_KEY)) {
+        return oaiError(res, 401, 'invalid API key', 'authentication_error');
+      }
+    }
+    if (path === '/v1/chat/completions' && req.method === 'POST') return await (CUSTOM ? customChat(req,res) : chatCompletions(req, res));
 
     if (path === '/quota' || path === '/credits') {
       const quota = await getQuota({ force: url.searchParams.get('refresh') === '1' });
@@ -1186,7 +1328,7 @@ const server = http.createServer(async (req, res) => {
       // ?kind=image (or a comma-separated set) narrows the list the way the web
       // UI's tabs do.
       const want = (url.searchParams.get('kind') ?? '').split(',').map((k) => k.trim()).filter(Boolean);
-      const models = want.length ? all.filter((m) => want.includes(m.kind)) : all;
+      const models = all.filter(m => (!CUSTOM || m.kind === 'chat') && (!want.length || want.includes(m.kind)));
       return json(res, 200, {
         object: 'list',
         data: models.map((m) => ({
