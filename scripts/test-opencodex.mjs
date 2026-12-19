@@ -1,4 +1,5 @@
 // Run with Bun and the path to an installed OpenCodex package. No saved provider config.
+import { codingTask } from './agent-sandbox.mjs';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { startBridge, FakeExtension } from '../aipass-bridge/test/harness.mjs';
@@ -15,6 +16,18 @@ let ext;
 try {
   ext = await new FakeExtension(bridge.base, {
     onChat: async (job, e) => {
+      if (job.text.includes('Fix add.mjs')) {
+        const transcript = JSON.parse(job.text.split('\n').at(-1));
+        const results = transcript.messages.filter((m) => m.role === 'tool');
+        const name = ['read_file', 'run_tests', 'edit_file', 'run_tests'][results.length];
+        if (results.length === 2) assert.match(results[1].content, /Assertion failed/);
+        await e.text(
+          JSON.stringify({
+            tool_calls: [{ name, arguments: name === 'edit_file' ? { expression: 'a + b' } : {} }],
+          }),
+        );
+        return e.done();
+      }
       await e.text(
         job.text.includes('lookup') ? '{"tool_calls":[{"name":"lookup","arguments":{"id":1}}]}' : 'hello',
       );
@@ -61,6 +74,8 @@ try {
       } else assert.ok(JSON.stringify(events).includes('hello'));
       console.log('passed', { stream, useTool });
     }
+  console.log('Mock upstream, real adapter and local file operations');
+  await codingTask(adapter, createTranslatorBudget, 'demo');
 } finally {
   await ext?.disconnect();
   bridge.stop();

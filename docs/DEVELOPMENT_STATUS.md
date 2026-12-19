@@ -3,3 +3,4 @@
 - Recovery on custom/opencodex-compat from 730e2ca. Baseline 158/158 including 148 upstream tests. Reviewed the superseded local patch and left it unexecuted. MIT retained.
 - API and context milestone. Chat Completions only, estimated usage, client-managed compaction, strict tool envelopes, draft-07 argument validation via Ajv. Test labels follow the mission gates. Live acceptance pending.
 - Reliability milestone. 14/14 focused tests passed. Queue, cancellation, readiness, cooldown, origin checks, duplicate control and graceful draining added. Live probe on 8787 saw zero extensions after 35 seconds.
+- Integration milestone. OpenCodex 2.100.28 adapter passed four synthetic cases plus read, failing test, edit and passing test in a disposable sandbox. Model decisions were scripted. Live runner is separate.
