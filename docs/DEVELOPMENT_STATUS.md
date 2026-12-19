@@ -8,3 +8,5 @@
 - Regression correction. Restored legacy SSE error type after full suite exposed a stalled stream. Rerun 163/163 passed. Installed providerConfigSchema accepted docs/provider.example.json and adapter sandbox passed.
 - CI milestone. Install locked production dependencies for custom tests, include Node 24, and keep POSIX signal assertions specific to POSIX. Local full rerun 163/163 and adapter smoke succeeded. Remote matrix unverified.
 - Test isolation. Mock entry points remove inherited AIPASS_ settings. Repeated 163/163 with custom mode set in the parent shell.
+- Documentation milestone. Implementation through f0dd1b2 is a development snapshot. See TEST_REPORT.md for evidence. Superseded patch archived locally in Git metadata, excluded from publication.
+- Resume with a paired Chrome extension, authorized signed-in tab, model and private shell settings per OPENCODEX_INTEGRATION.md. Run the live runner and record results, then verify the complete OpenCodex client, isolation and stability. No v1.0.0 until all gates pass.

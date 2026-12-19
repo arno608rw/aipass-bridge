@@ -4,6 +4,9 @@
 
 # aipass bridge
 
+[Custom Edition for OpenCodex](docs/OPENCODEX_INTEGRATION.md) · [Acceptance evidence](docs/TEST_REPORT.md)
+
+
 **Make AiPASS great again — now with a terminal.**
 
 [AiPASS](https://aipass.go.th/) gives every Thai citizen free access to 30+ pro AI models.
@@ -98,7 +101,7 @@ to. It does not bypass authentication, scrape, or share anything — it gives a 
 free service the developer interface it was missing. Be reasonable with it, and keep
 your bridge on localhost.
 
-Built on Node with no runtime dependencies, plus an MV3 Chrome extension.
+The original mode runs on Node and an MV3 Chrome extension. Custom function validation requires Ajv.
 `npm run dev:next` still starts the Next.js app that this repo was scaffolded from.
 
 ## Security
